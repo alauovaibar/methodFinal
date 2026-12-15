@@ -1,7 +1,7 @@
 # CGCR — Confidence-Gated Cascade Reranking for Latency-Bounded RAG
 
 Code, logs and paper for **“Confidence-Gated Cascade Reranking for Latency-Bounded
-Retrieval-Augmented Generation”** by Aibar Alauov and Balkybek Baurzhan
+Retrieval-Augmented Generation”** by Aibar Alauov and Balkybek Baurzhan (Narxoz University)
 (IEEE conference format, 4 pages).
 
 Setting: a CPU-served RAG retriever that uses **BM25 over an existing inverted index + a

@@ -48,7 +48,7 @@ function bullets(s, items, x, y, w, h, size = 15, color = INK) {
   s.addText("for latency-bounded RAG on a CPU: BM25 → cross-encoder, no vector index",
     { x: 0.5, y: 0.95, w: 9, h: 0.4, fontFace: BF, fontSize: 16, italic: true, color: "AAB4C8",
       margin: 0, isTextBox: true });
-  s.addText("Aibar Alauov · Balkybek Baurzhan", { x: 0.5, y: 4.95, w: 6, h: 0.35, fontFace: BF,
+  s.addText("Aibar Alauov · Balkybek Baurzhan · Narxoz University", { x: 0.5, y: 4.95, w: 6, h: 0.35, fontFace: BF,
     fontSize: 13, color: "AAB4C8", margin: 0, isTextBox: true });
   stat(s, 0.5, 1.75, 2.9, `${N.CeShare}%`, "of retrieval latency is the reranker (≈1.6 s at k = 100)", ORANGE, true);
   stat(s, 3.6, 1.75, 2.9, `${N.GainSciFact} / ${N.GainFiQA}`, "nDCG@10 points the reranker adds: worst (SciFact) / best (FiQA) domain", "7FB4F0", true, 36);
