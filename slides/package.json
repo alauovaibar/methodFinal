@@ -1,0 +1,6 @@
+{
+  "name": "cgcr-pitch",
+  "private": true,
+  "scripts": { "build": "node build_pitch.js" },
+  "dependencies": { "pptxgenjs": "^3.12.0" }
+}

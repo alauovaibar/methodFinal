@@ -1,0 +1,15 @@
+# Python 3.11. CPU-only torch keeps the install small and matches the paper's setting:
+#   pip install -r requirements.txt --extra-index-url https://download.pytorch.org/whl/cpu
+torch==2.15.0
+sentence-transformers==6.3.0
+transformers==5.27.1
+faiss-cpu==1.16.1
+bm25s==0.3.17
+PyStemmer==3.2.1
+scikit-learn==1.9.1
+scipy==1.17.1
+numpy==2.4.6
+pandas==3.1.2
+matplotlib==3.11.2
+tqdm==4.70.1
+requests==2.34.2

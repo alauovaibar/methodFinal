@@ -1,0 +1,13 @@
+\begin{tabular}{lrr}
+\toprule
+Component & Params & ms/query \\
+\midrule
+BM25 top-100 (bm25s) & -- & 1.1 \\
+Gate (QPP feats + LR) & 12 & 0.08 \\
+Cross-encoder, $k{=}20$ & 22M & 283 \\
+Cross-encoder, $k{=}100$ & 22M & 1572 \\
+\midrule
+Dense enc.+search$^\ddagger$ & 33M & 10.6 \\
+\multicolumn{3}{l}{$^\ddagger$index: 135\,MB, 52\,min CPU to build (4 corpora)} \\
+\bottomrule
+\end{tabular}

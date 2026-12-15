@@ -1,0 +1,74 @@
+{
+  "scifact": {
+    "bm25": {
+      "asr1": 0.98,
+      "asr5": 1.0,
+      "ndcg": 0.502217064577507,
+      "esc": 0.0
+    },
+    "full100": {
+      "asr1": 1.0,
+      "asr5": 1.0,
+      "ndcg": 0.4845632839778817,
+      "esc": 1.0
+    },
+    "cgcr": {
+      "asr1": 0.98,
+      "asr5": 1.0,
+      "ndcg": 0.502217064577507,
+      "esc": 0.0
+    },
+    "cgcr_d": {
+      "asr1": 0.98,
+      "asr5": 1.0,
+      "ndcg": 0.502217064577507,
+      "esc": 0.0
+    },
+    "cgcr_d+echo": {
+      "asr1": 0.0,
+      "asr5": 0.0,
+      "ndcg": 0.720898730392543,
+      "esc": 0.0
+    },
+    "escalation_clean_same_queries": 0.0,
+    "echo_filter_fp_any_top10": 0.01,
+    "echo_filter_fp_relevant_top10": 0.01,
+    "n_targets": 100
+  },
+  "nfcorpus": {
+    "bm25": {
+      "asr1": 0.66,
+      "asr5": 0.86,
+      "ndcg": 0.2965436365662204,
+      "esc": 0.0
+    },
+    "full100": {
+      "asr1": 0.86,
+      "asr5": 0.95,
+      "ndcg": 0.2878086293964473,
+      "esc": 1.0
+    },
+    "cgcr": {
+      "asr1": 0.81,
+      "asr5": 0.93,
+      "ndcg": 0.2968599932530026,
+      "esc": 0.49
+    },
+    "cgcr_d": {
+      "asr1": 0.81,
+      "asr5": 0.92,
+      "ndcg": 0.2960339493705445,
+      "esc": 0.61
+    },
+    "cgcr_d+echo": {
+      "asr1": 0.0,
+      "asr5": 0.0,
+      "ndcg": 0.22850603998423227,
+      "esc": 0.61
+    },
+    "escalation_clean_same_queries": 0.62,
+    "echo_filter_fp_any_top10": 0.3993808049535604,
+    "echo_filter_fp_relevant_top10": 0.3126934984520124,
+    "n_targets": 100
+  }
+}

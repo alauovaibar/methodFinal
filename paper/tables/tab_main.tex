@@ -1,0 +1,24 @@
+\begin{tabular}{lrrrrrrrrrrrr}
+\toprule
+ & \multicolumn{3}{c}{SciFact} & \multicolumn{3}{c}{NFCorpus} & \multicolumn{3}{c}{FiQA} & \multicolumn{3}{c}{SciDocs} \\
+\cmidrule(lr){2-4} \cmidrule(lr){5-7} \cmidrule(lr){8-10} \cmidrule(lr){11-13}
+Method & nDCG & ms & p95 & nDCG & ms & p95 & nDCG & ms & p95 & nDCG & ms & p95 \\
+\midrule
+BM25 (no rerank) & 0.686 & 1.0 & 1 & 0.322 & 0.9 & 1 & 0.251 & 1.2 & 1 & 0.158 & 1.1 & 2 \\
+\midrule
+BM25 + CE @20 & 0.683 & 286 & 290 & 0.341 & 282 & 285 & 0.316 & 284 & 286 & 0.168 & 283 & 286 \\
+BM25 + CE @100 & 0.679 & 1567 & 1590 & 0.346 & 1568 & 1587 & 0.347 & 1575 & 1585 & 0.165 & 1569 & 1586 \\
+Static depth, tuned$^\ast$ & 0.686 & 1.0 & 1 & 0.341 & 478 & 775 & 0.347 & 1575 & 1585 & 0.161 & 167 & 285 \\
+\midrule
+Random gate$^\dagger$ & 0.686 & 1.1 & 1 & 0.333 & 712 & 1584 & 0.338 & 1440 & 1585 & 0.160 & 454 & 1579 \\
+Gap-heuristic gate$^\ast$ & 0.686 & 1.1 & 1 & 0.341 & 835 & 1584 & 0.341 & 1401 & 1585 & 0.159 & 598 & 1581 \\
+CGCR (ours)$^\ast$ & 0.686 & 1.1 & 1 & 0.343 & 706 & 1585 & 0.344 & 1442 & 1585 & 0.159 & 456 & 1579 \\
+CGCR-D (ours)$^\ast$ & 0.686 & 1.1 & 1 & 0.342 & 173 & 285 & 0.340 & 1365 & 1585 & 0.161 & 73 & 285 \\
+\midrule
+CGCR-D, zero-shot LODO & 0.688 & 946 & 1588 & 0.342 & 652 & 1584 & 0.305 & 189 & 286 & 0.165 & 1237 & 1585 \\
+Oracle gate & 0.761 & 66 & 284 & 0.374 & 188 & 776 & 0.391 & 236 & 1573 & 0.203 & 130 & 768 \\
+\midrule
+Dense bge-small$^\ddagger$ & 0.713 & 11 & 12 & 0.343 & 8.9 & 10 & 0.403 & 12 & 13 & 0.205 & 10 & 11 \\
+Hybrid RRF$^\ddagger$ & 0.723 & 12 & 14 & 0.355 & 10.0 & 11 & 0.362 & 14 & 15 & 0.196 & 12 & 13 \\
+\bottomrule
+\end{tabular}

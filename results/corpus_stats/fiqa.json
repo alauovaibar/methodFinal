@@ -1,0 +1,9 @@
+{
+  "n_docs": 57638,
+  "n_queries": 648,
+  "bm25_index_s": 3.4718234000029042,
+  "dense_index_s": 1711.8399070999876,
+  "dense_index_mb": 84.4306640625,
+  "avg_doc_words": 132.90447274367605,
+  "avg_query_words": 10.939814814814815
+}

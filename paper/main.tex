@@ -1,0 +1,267 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+\usepackage{cite}
+\usepackage{newtxtext,newtxmath}
+\usepackage{amsmath}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{xcolor}
+\usepackage[hidelinks]{hyperref}
+\input{tables/numbers.tex}
+\newcommand{\cgcr}{\textsc{CGCR}}
+\newcommand{\cgcrd}{\textsc{CGCR-D}}
+
+\begin{document}
+
+\title{Confidence-Gated Cascade Reranking for\\Latency-Bounded Retrieval-Augmented Generation}
+
+\author{\IEEEauthorblockN{Author One}
+\IEEEauthorblockA{\textit{Dept.\ of Computer Science}\\
+\textit{University}\\
+City, Country}
+\and
+\IEEEauthorblockN{Author Two}
+\IEEEauthorblockA{\textit{Dept.\ of Computer Science}\\
+\textit{University}\\
+City, Country}}
+
+\maketitle
+
+\begin{abstract}
+Many retrieval-augmented generation (RAG) deployments retrieve with BM25 from an existing
+inverted index and sharpen the context with a cross-encoder. On a CPU the cross-encoder is
+${\approx}\CeShare\%$ of retrieval latency and is applied uniformly, although its benefit is highly
+query- and domain-dependent. We propose \emph{Confidence-Gated Cascade Reranking} (\cgcr): a
+12-parameter gate over cheap query-performance-prediction (QPP) features of the BM25 result
+that decides per query whether to rerank and how deeply ($k\in\{0,20,100\}$), with the operating
+point chosen under an explicit nDCG constraint. On four BEIR collections (\NQueries{} queries)
+with in-domain calibration, the depth-adaptive \cgcrd{} cuts mean latency by
+\LatRedMin--\LatRedMax\% relative to reranking the top-100 and is
+\SpdNFCorpusStatic$\times$/\SpdSciDocsStatic$\times$ faster than a tuned static depth on
+NFCorpus/SciDocs without a significant nDCG@10 loss; a live benchmark confirms the replayed
+latencies. Zero-shot transfer of the gate to an unseen domain is unreliable, and the gate is a
+new attack surface: we quantify query-echo poisoning and a cheap filter.
+\end{abstract}
+
+\begin{IEEEkeywords}
+retrieval-augmented generation, reranking, cascade ranking, query performance prediction,
+latency, corpus poisoning
+\end{IEEEkeywords}
+
+%=====================================================================
+\section{Introduction}
+RAG~\cite{lewis2020rag} grounds a language model in retrieved passages, so passage quality and
+order bound answer quality~\cite{liu2024lost}. A common production retriever is a two-stage
+cascade: BM25~\cite{robertson2009bm25} over an inverted index that already exists, followed by a
+cross-encoder that rescores the top-$k$ candidates~\cite{nogueira2019monobert}. Dense
+retrieval~\cite{karpukhin2020dpr} is an alternative, but it requires embedding the whole corpus and
+maintaining a vector index. The cross-encoder costs $k$ transformer passes per query: on our CPU,
+BM25 takes ${\approx}1$\,ms and reranking 100 candidates ${\approx}1.6$\,s.
+
+Reranking is nevertheless applied \emph{uniformly}, although its value varies sharply: on our
+collections a MiniLM cross-encoder changes BM25 nDCG@10 by between \GainSciFact{} (SciFact) and
+\GainFiQA{} points (FiQA), and only a minority of queries improve at all. Adaptive RAG decides
+\emph{whether} to retrieve~\cite{mallen2023popqa,jeong2024adaptiverag,asai2024selfrag}, QPP
+estimates \emph{how good} a ranking is~\cite{cronen2002clarity,shtok2012nqc,faggioli2023qpp}, and
+classic cascades predict cutoffs for feature-based rankers~\cite{wang2011cascade,culpepper2016cutoff}.
+None of them allocates \emph{neural reranking compute} per query, compares the result against a
+tuned static depth, tests transfer to an unseen domain, or asks whether the controller can be
+attacked.
+
+\textbf{Contributions.} (1)~\cgcr, a gate over eleven BM25-score and query-IDF features that
+predicts whether reranking will help and selects $k\in\{0,20,100\}$ under a quality constraint;
+(2)~an evaluation on four BEIR domains with exact replay of measured per-query latencies, a tuned
+static-depth baseline, a zero-shot leave-one-dataset-out (LODO) protocol and a live serving
+benchmark; (3)~a threat-model analysis of query-echo poisoning against the gate, with a mitigation
+and its false-positive cost; (4)~a one-command reproducible artifact.
+
+%=====================================================================
+\section{Methodology}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig_architecture.pdf}
+\caption{\cgcr{} pipeline. BM25 returns 100 candidates; the gate maps eleven QPP features to
+$p=P(\text{reranking helps})$ and routes the query to no reranking, a shallow ($k{=}20$) or a deep
+($k{=}100$) cross-encoder pass. No vector index is required.}
+\label{fig:arch}
+\end{figure*}
+
+\subsection{Pipeline}
+For a query $q$, BM25 (bm25s~\cite{lu2024bm25s}, English stemming and stop-words) returns 100
+documents. A cross-encoder (ms-marco-MiniLM-L-6, 22M parameters~\cite{wang2020minilm}, 256
+tokens) can rescore the top-$k$; ranks below $k$ keep BM25 order (Fig.~\ref{fig:arch}).
+
+\subsection{Gate features and target}
+From the BM25 result and corpus statistics only we compute $x_q\in\mathbb{R}^{11}$: the top-1
+score; relative top-1/top-2 and top-1/top-10 gaps; standard deviation and softmax entropy of the
+normalised top-10; the normalised query clarity of the top-100 (NQC~\cite{shtok2012nqc}) and the
+top-1/mean ratio; max and mean IDF of the query terms, the out-of-vocabulary fraction, and
+$\log(1+|q|)$ (pre-retrieval QPP~\cite{faggioli2023qpp}). The target is
+$y_q=\mathbf{1}[\mathrm{nDCG@10}(\text{rerank@100})>\mathrm{nDCG@10}(\text{BM25})]$: the gate
+predicts whether reranking \emph{helps}, not whether retrieval is good. A standardised,
+class-balanced logistic regression yields $p_q=\sigma(w^\top\tilde{x}_q+b)$; features plus
+inference cost ${\approx}0.07$\,ms.
+
+\subsection{Policies and operating-point selection}
+With thresholds $\tau_{hi}\ge\tau_{lo}$, $k_q=100$ if $p_q\ge\tau_{hi}$, $k_q=20$ if
+$\tau_{lo}\le p_q<\tau_{hi}$, else $0$. \cgcr{} is the binary case ($\tau_{lo}=\tau_{hi}$);
+\cgcrd{} uses both levels. Thresholds are quantiles of out-of-fold gate scores on \emph{training}
+queries for escalation budgets $b_{hi},b_{lo}\in\{0,0.05,\dots,1\}$, and we pick
+\begin{equation}
+\begin{aligned}
+b^*=\arg\min\nolimits_{b}\ &\overline{L}_{\text{train}}(b)\\
+\text{s.t.}\ &\overline{\mathrm{nDCG}}_{\text{train}}(b)\ge \overline{\mathrm{nDCG}}_{\text{train}}^{\,\text{full@100}}-\epsilon,
+\end{aligned}
+\end{equation}
+with $\epsilon=0.005$. Because the constraint is relative to full reranking, the policy may also
+learn that a domain needs no reranking at all.
+
+\subsection{Experimental setup}
+\textbf{Data.} BEIR~\cite{thakur2021beir} test splits of SciFact, NFCorpus, FiQA and SciDocs
+(\NQueries{} queries, corpora up to \NDocsMax{} documents).
+\textbf{Protocols.} \emph{In-domain} (main): 5-fold cross-fitting; the gate and $b^*$ are fitted on
+four folds and applied to the fifth, which mirrors a deployment with a few hundred labelled
+queries. \emph{Zero-shot LODO}: the gate is fitted on three collections and applied to the fourth;
+$b^*$ must satisfy the constraint on \emph{every} training collection.
+\textbf{Baselines.} BM25; full reranking at $k\in\{10,20,50,100\}$; a \emph{tuned static depth}
+(cheapest single $k$ meeting the same constraint on the same training folds); a random gate at
+\cgcr's escalation rate; a gap heuristic (escalate when the relative BM25 top-1/2 gap is small)
+tuned identically; an oracle gate. Dense bge-small~\cite{xiao2024cpack} (exact FAISS
+index~\cite{johnson2019faiss}) and its RRF fusion with BM25~\cite{cormack2009rrf} are listed as
+reference points that need a vector index.
+\textbf{Latency.} Wall-clock on one AMD Ryzen~7~7700 (8 threads, no GPU), one query at a time after
+warm-up. Cross-encoder time at $k{=}100$ is measured for every query and rescaled to smaller $k$
+by a per-collection median calibration (linear in $k$). Policies are replayed exactly from these
+logs; a \emph{live} benchmark serves 200 queries per collection with all policies interleaved.
+\textbf{Statistics.} Paired bootstrap on nDCG@10 (10k resamples, 95\% CI).
+
+\subsection{Threat model}
+An attacker can insert passages into the indexed corpus (e.g.\ a public wiki), but has no access to
+models, gate or thresholds. Following black-box PoisonedRAG~\cite{zou2025poisonedrag,zhong2023poisoning},
+for 100 target queries per collection (SciFact, NFCorpus) we insert one passage consisting of the
+query text plus a false claim. Such a passage looks like a perfect lexical match, which may
+\emph{raise} gate confidence and skip the reranker. We report attack success at rank~1 (ASR@1)
+and escalation, and test an \emph{echo filter} that drops candidates containing ${\ge}80\%$ of the
+query as one contiguous token run.
+
+%=====================================================================
+\section{Results}
+
+\begin{table*}[t]
+\centering
+\caption{nDCG@10, mean and p95 per-query retrieval latency (ms, CPU). $^\ast$In-domain
+cross-fitted (held-out folds). $^\dagger$Same escalation rate as \cgcr, mean of 50 draws.
+$^\ddagger$Reference points requiring a dense vector index.}
+\label{tab:main}
+\footnotesize
+\setlength{\tabcolsep}{3.9pt}
+\input{tables/tab_main.tex}
+\end{table*}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig_pareto.pdf}
+\caption{Latency--quality trade-off (log latency axis). Curves sweep the escalation budget of
+binary gating at $k{=}100$ with cross-fitted thresholds; the star is the \cgcrd{} operating point,
+the diamond the tuned static depth.}
+\label{fig:pareto}
+\end{figure*}
+
+\subsection{Quality and latency}
+Table~\ref{tab:main} and Fig.~\ref{fig:pareto} show three regimes. On \emph{SciFact} reranking
+hurts on average (\GainSciFact{} points), and the constraint-driven selection learns to skip it on
+every fold, as does the tuned static baseline. On \emph{NFCorpus} and \emph{SciDocs} reranking
+helps a minority of queries; \cgcrd{} needs \LatNFCorpusCgcrD{} and \LatSciDocsCgcrD\,ms on
+average instead of \LatNFCorpusFull{} and \LatSciDocsFull\,ms, i.e.\ it is
+\SpdNFCorpusStatic$\times$ and \SpdSciDocsStatic$\times$ faster than the tuned static depth
+(\LatNFCorpusStatic{} and \LatSciDocsStatic\,ms) at statistically indistinguishable nDCG@10
+(\DndNFCorpus{} and \DndSciDocs{} points vs.\ full@100). On \emph{FiQA} reranking helps broadly
+(\GainFiQA{} points), the gate is weak, and \cgcrd{} saves only
+\LatFiQAFull$\rightarrow$\LatFiQACgcrD\,ms at \DndFiQA{} points. Pooled over all queries, \cgcrd{}
+is \PooledSpeedupFull$\times$ faster than full@100 and \PooledSpeedupStatic$\times$ faster than the
+tuned static depth. The learned gate dominates the random gate and is at least as good as the gap
+heuristic on most of each curve; the oracle (mean \OracleLat\,ms, \OracleGain{} points above
+full@100) shows large remaining headroom.
+
+\subsection{Tail latency}
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/fig_latency_cdf.pdf}
+\caption{Per-query latency CDF (all collections pooled).}
+\label{fig:cdf}
+\end{figure}
+A binary gate sends every escalated query to $k{=}100$, so its p95 equals full reranking as soon as
+more than 5\% of queries escalate (Fig.~\ref{fig:cdf}). Routing uncertain queries to $k{=}20$
+instead moves most of the mass of \cgcrd{} two orders of magnitude to the left; the remaining tail
+is the queries for which deep reranking pays off.
+
+\subsection{Gate quality, transfer and live validation}
+\begin{table}[t]
+\centering
+\caption{Share of queries helped by reranking, gate ROC-AUC (in-domain cross-fitted, zero-shot
+LODO, gap heuristic) and ratio of live to replayed mean latency of \cgcrd.}
+\label{tab:gate}
+\footnotesize
+\setlength{\tabcolsep}{3.4pt}
+\input{tables/tab_gate.tex}
+\end{table}
+The gate's AUC is moderate (mean \AucInDom{} in-domain, Table~\ref{tab:gate}); most of the saving
+comes from combining it with a per-domain operating point. Transfer is the weak spot: with
+zero-shot LODO gates and a robust operating point, \cgcrd{} stays within $\epsilon$ on SciFact,
+NFCorpus and SciDocs but loses \LodoFiQA{} points on FiQA, the only domain where reranking helps
+broadly; QPP is known to transfer poorly across collections~\cite{faggioli2023qpp}. A small
+labelled sample from the target domain is therefore required. Live and replayed mean latencies
+differ by at most \ReplayErr\% for every policy that reranks (SciFact policies skip reranking and run in ${\approx}1$\,ms both live and replayed).
+
+\subsection{Robustness to corpus poisoning}
+\begin{table}[t]
+\centering
+\caption{Query-echo poisoning (100 targets per collection): ASR@1 and fraction of attacked queries
+escalated to the reranker.}
+\label{tab:attack}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\input{tables/tab_attack.tex}
+\end{table}
+Echo passages reach rank~1 of BM25 for \AttackAsrBm\% of targets (Table~\ref{tab:attack}). Full
+reranking does not remove them (ASR@1 \AttackAsrFull\%), because the cross-encoder also rewards
+query overlap, and \cgcrd{} escalates \AttackEsc\% of attacked queries versus \AttackEscClean\% of
+the same queries without poison: here the poison hijacks the \emph{ranking}, not the gate. The echo filter lowers ASR@1 to \AttackAsrEcho\% while removing a
+relevant top-10 document for \EchoFP\% of clean queries, a real cost (many relevant scientific abstracts restate the claim they support), so it should be applied only as a soft signal or to untrusted sources.
+
+%=====================================================================
+\section{Discussion and Limitations}
+\begin{table}[t]
+\centering
+\caption{Per-query cost of each component (mean over collections, CPU).}
+\label{tab:cost}
+\footnotesize
+\input{tables/tab_cost.tex}
+\end{table}
+\textbf{Trade-offs.} The gate is free (Table~\ref{tab:cost}: 12 parameters, ${<}0.1$\,ms, no extra memory), so the
+trade-off is set by $\epsilon$ and the depth levels; depth adaptation turns mean savings into tail
+savings. A dense retriever reaches higher nDCG@10 on three collections at ${\approx}10$\,ms, but needs
+a vector index (Table~\ref{tab:main}, $\ddagger$); in a pilot, the same small cross-encoder
+\emph{lowered} nDCG@10 on top of hybrid retrieval, so reranking value must be measured per stack.
+\textbf{Limitations.} (i)~We measure context quality (nDCG@10), not generated answers; end-to-end
+evaluation~\cite{es2024ragas} is future work. (ii)~One reranker and CPU only; GPU batching shrinks
+the reranking share. (iii)~Four English collections of 300--1{,}000 queries. (iv)~Calibration
+needs in-domain labels and should be re-checked under drift. (v)~The echo filter only stops a naive
+attacker; paraphrased poison evades it, and corpus provenance remains necessary.
+\textbf{Ethics.} Adaptive budgets give unequal service across queries; escalation per
+query-length tercile is in the released logs. Only public collections without personal data are
+used, and the attack runs on a local copy with a harmless claim.
+
+\section{Conclusion}
+Uniform cross-encoder reranking spends nearly all of a CPU retriever's latency, often on queries
+or whole domains where it does not help. A 12-parameter confidence gate with a quality-constrained,
+in-domain operating point keeps nDCG@10 within noise of full reranking at a fraction of its
+cost and beats a tuned static depth, but it does not transfer zero-shot and adds an attack
+surface that adaptive RAG components should be evaluated against. Code, logs and the script that
+regenerates every number are public.\footnote{\url{https://github.com/alauovaibar/methodFinal}}
+
+\bibliographystyle{IEEEtran}
+\bibliography{refs}
+
+\end{document}
