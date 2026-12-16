@@ -1,0 +1,308 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+\usepackage{cite}
+\usepackage{newtxtext,newtxmath}
+\usepackage{amsmath}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{xcolor}
+\usepackage[hidelinks]{hyperref}
+\input{tables/numbers.tex}
+
+\begin{document}
+
+\title{Empirical Evaluation of Vector Index Architectures\\for the Retrieval Tier of RAG Pipelines}
+
+\author{\IEEEauthorblockN{Balkybek Baurzhan\IEEEauthorrefmark{1}, Aibar Alauov\IEEEauthorrefmark{2}}
+\IEEEauthorblockA{Narxoz University, Almaty, Kazakhstan\\
+Email: \IEEEauthorrefmark{1}baukabalkybek@gmail.com, \IEEEauthorrefmark{2}alauov.aibar@gmail.com}}
+
+\maketitle
+
+\begin{abstract}
+The retrieval tier of a retrieval-augmented generation (RAG) system encodes each query and
+searches a vector index, and under concurrent load its latency, not its accuracy, often decides
+whether the system meets its service level. We measure this tier on a real workload: the BEIR
+Quora corpus (\NDocs{} questions, \NQueries{} test queries with human relevance labels) encoded
+with bge-small (384 dimensions), served by an HTTP service with eight workers on one 8-core CPU.
+A $2\times2$ design crosses exact (Flat) and graph (HNSW) search with 32-bit and 8-bit scalar
+quantized (SQ8) storage, and an inverted-file index (IVF) adds a second approximate family.
+Closed-loop load from 1 to 100 clients is repeated three times with fresh server processes, and
+an open-loop sweep tests fixed arrival rates. At 100 clients the median latency of Flat is \RatioHundredMin--\RatioHundredMax$\times$ that of
+HNSW-SQ8 across runs. The speed-up comes from the graph, not from quantization: SQ8 cuts index
+memory by \MemRatioHnsw--\MemRatioFlat$\times$ but slows search in both the exact and the graph index.
+All approximate indexes keep Recall@10 $\ge$ \RecMin{} against exact search and nDCG@10 within
+\NdcgGapMax{} of it. Once search is approximate, query encoding sets the throughput ceiling, and
+hence the latency under load.
+\end{abstract}
+
+\begin{IEEEkeywords}
+retrieval-augmented generation, vector index, HNSW, scalar quantization, tail latency,
+benchmark
+\end{IEEEkeywords}
+
+%=====================================================================
+\section{Introduction}
+RAG conditions a language model on passages retrieved from an external
+collection~\cite{lewis2020rag,gao2023ragsurvey}; its retrieval tier embeds the query with a
+bi-encoder~\cite{karpukhin2020dpr} and searches a vector index. Exact (Flat) search scans every vector; approximate nearest neighbour (ANN)
+indexes such as hierarchical navigable small-world graphs (HNSW)~\cite{malkov2020hnsw} or
+inverted files (IVF)~\cite{jegou2011pq} inspect a fraction of the collection, and scalar or
+product quantization compresses the stored vectors~\cite{jegou2011pq,guo2020scann}.
+
+ANN-Benchmarks~\cite{aumuller2020ann} and the Big-ANN challenge~\cite{simhadri2022bigann}
+compare indexes by recall against single-threaded or batch throughput of the index alone; vector
+database systems and surveys~\cite{wang2021milvus,pan2024vdbms,douze2024faiss} describe the design
+space. These studies do not report what a RAG operator sees: client-side latency of the whole
+retrieval request (encoding, queueing and search) under concurrent clients, how failed requests
+are counted, and which part of an index configuration causes the difference.
+
+We address four research questions. \textbf{RQ1:} how do median and tail latency of each index
+grow with the number of concurrent clients? \textbf{RQ2:} which stage (queueing, encoding,
+search) dominates, and does that change with load? \textbf{RQ3:} how much of the speed-up of
+HNSW-SQ8 over Flat is due to the graph and how much to quantization? \textbf{RQ4:} what retrieval
+quality do the approximate indexes keep, measured against exact search and against human
+relevance labels? Our hypothesis for RQ3 was that both components contribute.
+
+\textbf{Contributions.} (1)~A measured, not simulated, serving benchmark of five index
+configurations on a public corpus, with three independent repetitions, open- and closed-loop load
+and explicit failure accounting. (2)~A factorial attribution showing that the graph, not
+quantization, yields the speed-up on this hardware. (3)~A stage-level breakdown that locates the
+bottleneck after the index is fixed. (4)~Code, per-request traces and scripts that regenerate
+every number in this paper.
+
+%=====================================================================
+\section{Methodology}
+
+\subsection{Retrieval task and quality metrics}
+Each passage $c_i$ and query $x$ is mapped by the encoder $E$ to a unit vector,
+$\mathbf{d}_i = E(c_i)/\|E(c_i)\|_2$ and $\mathbf{q}=E(x)/\|E(x)\|_2$, so the inner product equals
+cosine similarity. Exact search returns the $k=10$ passages with the largest
+$\langle\mathbf{q},\mathbf{d}_i\rangle$, denoted $G_k(x)$. For an index returning $A_k(x)$ we report
+\begin{equation}
+\mathrm{Recall@}k = \frac{1}{|X|}\sum_{x\in X}\frac{|A_k(x)\cap G_k(x)|}{k},
+\label{eq:recall}
+\end{equation}
+over all $|X|=\NQueries$ test queries, with a 95\% bootstrap interval over queries~\cite{efron1993}.
+Recall in~\eqref{eq:recall} measures agreement with exact search only; to measure retrieval
+relevance we also report nDCG@10 against the BEIR human labels~\cite{thakur2021beir}. Neither metric
+measures the quality of generated answers, which we do not evaluate.
+
+\subsection{Index configurations}
+All indexes are FAISS~1.16~\cite{douze2024faiss} with inner-product metric.
+\textbf{Flat} scans all $N$ vectors (cost proportional to $N d$ per query).
+\textbf{SQ8} stores each coordinate in one byte,
+\begin{equation}
+\tilde d_{i,j} = \mathrm{round}\Big(255\cdot\mathrm{clip}\Big(\frac{d_{i,j}-a_j}{b_j-a_j},0,1\Big)\Big),
+\label{eq:sq8}
+\end{equation}
+where $a_j,b_j$ are the per-dimension minimum and maximum fitted once on the corpus and kept fixed;
+values outside the range are clipped. Distances are computed between the unquantized query and the
+decoded database vectors. \textbf{HNSW}~\cite{malkov2020hnsw} assigns node $i$ the top layer
+$l_i=\lfloor -\ln(U_i)\,m_L\rfloor$ with $U_i\sim\mathcal{U}(0,1)$ and $m_L=1/\ln M$, so that
+\begin{equation}
+P(l_i \ge l) = e^{-l/m_L} = M^{-l};
+\label{eq:hnsw}
+\end{equation}
+search descends greedily and explores a candidate list of size efSearch on layer~0. We use $M=16$,
+efConstruction $=200$ and efSearch $=64$ (sweep 16--256). \textbf{IVF-Flat} assigns vectors to
+2{,}048 k-means cells and scans the nprobe $=32$ nearest cells (sweep 4--128). Crossing
+\{Flat, HNSW\} with \{fp32, SQ8\} gives a $2\times2$ design that separates the graph from the
+quantization effect; IVF-Flat is a second ANN family. As $O(Nd)$ vs.\ near-logarithmic costs are simplified
+characterisations, we measure scaling on corpus subsets.
+
+\subsection{Serving system and measurement}
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/fig_architecture.pdf}
+\caption{Measured request path. Probe M1 is the client-side end-to-end latency; the server records
+queue wait, M2 (query encoding) and M3 (index search) for every request.}
+\label{fig:arch}
+\end{figure}
+The service under test (Fig.~\ref{fig:arch}) is an aiohttp HTTP API in front of a first-in
+first-out queue served by eight worker threads; each worker encodes the query (one intra-op
+thread) and searches the index (one thread), so up to eight requests run in parallel on the eight
+cores. One index is loaded per server process; every stage shown is executed, and all timings are measured, none simulated. The load generator runs in a separate process on
+the same machine. \emph{Latency} is client-side wall-clock time from sending the request to
+receiving the full response. A request with no response within 5\,s is a \emph{failure}; failures
+are counted in every denominator, excluded from latency percentiles, and counted as SLA
+violations. For $N_\text{sent}$ requests sent in a measurement window we report
+\begin{equation}
+E_\text{rate} = \frac{N_\text{fail}}{N_\text{sent}},\qquad
+V_\tau = \frac{1}{N_\text{sent}}\sum_{i}\mathbb{1}\big[\text{fail}_i \lor t_i>\tau\big],
+\label{eq:guard}
+\end{equation}
+and throughput (QPS) as completed requests per second, measured directly rather than derived
+from Little's law~\cite{little1961}. We use $\tau=200$\,ms because retrieval is only one stage of a turn that should feel
+immediate (0.1--1\,s~\cite{miller1968}); $V_{100}$ and $V_{500}$ are in the released logs. A configuration meets the guardrail at a load
+level if $E_\text{rate}\le 1\%$ and $V_{200}\le 5\%$.
+
+\subsection{Experimental design and statistics}
+\textbf{Closed loop:} $C\in\{1,5,10,20,50,100\}$ clients, each sending its next query as soon as the
+previous one returns. \textbf{Open loop:} Poisson arrivals at 10--200 requests/s, independent of
+response time~\cite{schroeder2006open}, for Flat and HNSW-SQ8. Each condition sends traffic for
+10\,s (discarded warm-up) and then 30\,s (measured; a request belongs to the window in which it
+was sent), so the number of measured requests grows with throughput. The whole design is repeated
+three times; each repetition starts a fresh server process per index and randomises the order of
+indexes and of load levels. Queries are drawn from the \NQueries{} test queries.
+Requests within one run share queue state, so we do not treat them as independent: each run yields
+one value per statistic, and we report the mean and the range over the three runs. For contrasts
+we report the ratio of medians, Cliff's $\delta$~\cite{cliff1993} and the Hodges--Lehmann shift
+$\Delta_\text{HL}$~\cite{hodges1963} per run, with failures censored at 5\,s. Cliff's $\delta$ is a
+rescaled Mann--Whitney $U$~\cite{mann1947} ($\delta=2U/(n_1n_2)-1$), a rank-based measure of
+stochastic dominance rather than a test of equal medians. Table~\ref{tab:setup} lists the setup.
+
+\begin{table}[t]
+\centering
+\caption{Experimental setup}
+\label{tab:setup}
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}lp{0.68\columnwidth}@{}}
+\toprule
+Corpus & BEIR Quora: \NDocs{} questions (mean 11.5 words); \NQueries{} test queries, human qrels \\
+Encoder & bge-small-en-v1.5~\cite{xiao2024cpack}, $d=384$, CLS pooling, max 128 tokens, PyTorch 2.15, fp32 \\
+Indexes & FAISS 1.16.1; Flat, Flat-SQ8, HNSW, HNSW-SQ8 ($M$=16, efC=200, efS=64), IVF-Flat (2{,}048 lists, nprobe=32) \\
+Hardware & AMD Ryzen 7 7700 (8 cores, 16 threads), 32\,GB DDR5, Windows 11, Python 3.11 \\
+Server & aiohttp 3.14, 8 worker threads, 1 thread per encoder/search call, FIFO queue, localhost \\
+Load & closed loop $C\in\{1,\dots,100\}$; open loop 10--200 req/s; 10\,s warm-up + 30\,s window; timeout 5\,s; 3 runs \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+%=====================================================================
+\section{Results}
+\begin{table*}[t]
+\centering
+\caption{Closed-loop results: median latency, mean [min, max] over three runs; $p_{99}$ latency,
+measured throughput, failure rate and $V_{200}$ (mean over runs). All latencies in ms. No request
+failed in any closed-loop run.}
+\label{tab:load}
+\footnotesize
+\setlength{\tabcolsep}{5pt}
+\input{tables/tab_load.tex}
+\end{table*}
+\begin{table}[t]
+\centering
+\caption{Offline index properties: serialized size, server process memory (RSS, includes the
+encoder), build time, Recall@10 against exact search and nDCG@10 against human labels}
+\label{tab:index}
+\footnotesize
+\setlength{\tabcolsep}{3.2pt}
+\input{tables/tab_index.tex}
+\end{table}
+
+\subsection{Index quality and cost (RQ4)}
+Table~\ref{tab:index} lists the offline properties. All approximate indexes keep
+Recall@10 $\ge$ \RecMin{} against exact search, and their nDCG@10 is at most \NdcgGapMax{} below
+exact search, 
+SQ8 reduces index size by \MemRatioFlat$\times$ (Flat) and \MemRatioHnsw$\times$ (HNSW), but with
+one thread it makes a query \SlowdownSqFlat$\times$ slower for Flat and \SlowdownSqHnsw$\times$ slower
+for HNSW, because each code is decoded before the inner product while the fp32 scan uses optimized
+dense kernels. Fig.~\ref{fig:tradeoff} shows the speed--recall trade-off of the sweeps and the
+measured scaling: from 65K to 523K vectors ($8\times$) Flat search time grows \ScaleFlat$\times$,
+HNSW-SQ8 \ScaleHnsw$\times$.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/fig_tradeoff.pdf}
+\caption{Left: Recall@10 vs.\ single-thread search time per query; points are efSearch
+16--256 (HNSW) and nprobe 4--128 (IVF), cheapest on the left. Right: search time vs.\ corpus size
+(random subsets).}
+\label{fig:tradeoff}
+\end{figure}
+
+\subsection{Latency under closed-loop load (RQ1)}
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/fig_latency.pdf}
+\caption{Client latency vs.\ concurrent clients (closed loop). Markers: mean of three runs;
+bars: min--max over runs. Dashed: 200\,ms threshold.}
+\label{fig:latency}
+\end{figure}
+Fig.~\ref{fig:latency} and Table~\ref{tab:load} show that with one client every approximate
+index answers in about 14\,ms, Flat in \MedFlatOne\,ms and Flat-SQ8 in \MedFlatSqOne\,ms. Each
+configuration has a throughput ceiling: \CapFlat{} requests/s for Flat, \CapFlatSq{} for Flat-SQ8 and
+\CapAnnMin--\CapAnnMax{} for the three approximate indexes. Once $C$ exceeds what the ceiling
+sustains, a closed loop can only queue, so median latency grows roughly in proportion to $C$
+(Little's law~\cite{little1961}). The guardrail ($V_{200}\le5\%$) is first violated at
+$C=\BreakFlat$ for Flat, $C=\BreakFlatSq$ for Flat-SQ8 and $C=\BreakHNSWSq$ for HNSW, HNSW-SQ8 and
+IVF-Flat. At $C=100$ the median latency of Flat is \RatioHundredMin--\RatioHundredMax$\times$ that of
+HNSW-SQ8 across runs, the two distributions are completely separated in \SeparatedRuns{} of 3 runs
+(Cliff's $\delta=1$), and $\Delta_\text{HL}$ is \HLHundred\,ms. Of the \NRequests{} measured requests (closed and open loop), every closed-loop request
+succeeded; all failures occurred in the open loop, as timeouts (plus one refused connection).
+
+\subsection{Where the time goes (RQ2)}
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/fig_stages.pdf}
+\caption{Median time per stage at $C=1$ and $C=100$ (mean of three runs).}
+\label{fig:stages}
+\end{figure}
+Fig.~\ref{fig:stages} breaks the latency into stages. With one client, query encoding takes
+\EmbedOneMs\,ms, i.e.\ \EmbedShareHnswSqOne\% of the HNSW-SQ8 latency, and approximate search takes
+under 1\,ms; only Flat (\SearchFlatOneMs\,ms) and Flat-SQ8 add a visible search stage. With eight
+requests in parallel, encoding slows to \EmbedHundredMs\,ms and Flat search to
+\SearchFlatHundredMs\,ms, because the cores share memory bandwidth and caches. At $C=100$ queue wait
+dominates every configuration (\QueueFlatHundred\,ms for Flat, \QueueHnswSqHundred\,ms for HNSW-SQ8):
+the queue length is set by the throughput ceiling, which for approximate indexes is set by the
+encoder, not by the index.
+
+\subsection{Graph or quantization? (RQ3)}
+The factorial contrasts at $C=100$ (ratio of medians, mean of three runs) answer RQ3. Replacing Flat
+by HNSW speeds up the median \RatioGraph$\times$. Adding SQ8 to HNSW changes it by a factor of
+\RatioQuant{} (Cliff's $\delta$ between \CliffQuantMin{} and \CliffQuantMax{} across runs, i.e.\
+the sign is not even consistent), and adding SQ8 to Flat \emph{halves} its speed
+(\RatioFlatQuant). Our hypothesis is therefore rejected: on this CPU the whole speed-up of
+HNSW-SQ8 over Flat comes from the graph, and SQ8 is a memory optimisation.
+
+\subsection{Open-loop load}
+\begin{table}[t]
+\centering
+\caption{Open-loop Poisson load: median latency and failure / $V_{200}$ rates (mean of 3 runs)}
+\label{tab:open}
+\footnotesize
+\setlength{\tabcolsep}{3.4pt}
+\input{tables/tab_open.tex}
+\end{table}
+Table~\ref{tab:open} shows the open-loop behaviour, which does not throttle itself as a closed loop
+does~\cite{schroeder2006open}. Flat holds a \OpenFlatFiftyMed\,ms median at 50 requests/s (with
+\OpenFlatFiftySla\% of requests above 200\,ms), but at 100 requests/s, above its ceiling, the queue
+grows without bound and \OpenFlatHundredFail\% of requests time out. HNSW-SQ8 keeps an
+\OpenHnswHundredMed\,ms median at 100 requests/s; at 200 requests/s, close to its ceiling, the median
+rises to \OpenHnswTwoHundredMed\,ms and \OpenHnswTwoHundredSla\% of requests exceed 200\,ms.
+
+%=====================================================================
+\section{Threats to Validity}
+\textbf{Internal.} Client and server share one machine, so the load generator competes for CPU;
+other desktop processes could not be fully excluded, which is one reason for the visible
+between-run spread (Fig.~\ref{fig:latency}). Each index was built once and reused across runs, so
+build variability is not part of the run-to-run range. One run (Flat, repetition 2) was restarted
+after the load generator lost its connection during the 200 requests/s open-loop condition;
+the restarted run is reported. \textbf{External.} One corpus of short questions, one 384-dimensional
+encoder, one CPU, one node and one library; longer passages, larger $N$, other hardware, GPU search,
+batching, sharding or a different vector database may change both absolute values and the ranking
+of Flat and Flat-SQ8. The server was not tuned (no encoder batching). \textbf{Construct.} We measure the retrieval tier only: no reranker or
+language model was executed, so we make no claim about answer quality, hallucination or
+end-to-end RAG latency. Latency is client-side over local HTTP, so it includes serialization but
+not network transfer.
+
+\section{Conclusion}
+On a real workload with repeated runs, open- and closed-loop load and explicit failure
+accounting, HNSW search is
+about two orders of magnitude cheaper than an exact scan and gives the served system a
+\RatioHundredMin--\RatioHundredMax$\times$ lower median latency under 100 clients, at a Recall@10 of
+\RecHNSWSq{} and practically unchanged nDCG@10. The factorial design shows that this gain comes
+from the graph; 8-bit scalar quantization cuts memory by a factor of three to four but slows
+search. Once search is approximate, query encoding sets the throughput ceiling and thus the
+latency under load, so encoder batching or a smaller encoder, not a different index, is the next
+lever; testing this on larger corpora and GPUs is future work.
+
+\section*{Data and Code Availability}
+Code, raw per-request traces and the scripts that produce every figure, table and number are at
+\url{https://github.com/alauovaibar/methodFinal} (directories \texttt{vdb/}, \texttt{results\_vdb/}).
+
+\bibliographystyle{IEEEtran}
+\bibliography{refs}
+
+\end{document}

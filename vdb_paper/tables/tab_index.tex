@@ -1,0 +1,12 @@
+\begin{tabular}{lrrrrr}
+\toprule
+Index & Size & RSS & Build & Recall@10 & nDCG@10 \\
+ & MB & MB & s & (95\% CI) & \\
+\midrule
+Flat & 766 & 1289 & 0 & 1.000 [1.000, 1.000] & 0.888 \\
+Flat-SQ8 & 192 & 715 & 0 & 0.993 [0.992, 0.993] & 0.888 \\
+IVF-Flat & 773 & 1296 & 7 & 0.947 [0.945, 0.949] & 0.883 \\
+HNSW & 838 & 1361 & 71 & 0.995 [0.994, 0.995] & 0.886 \\
+HNSW-SQ8 & 263 & 787 & 135 & 0.988 [0.987, 0.989] & 0.886 \\
+\bottomrule
+\end{tabular}

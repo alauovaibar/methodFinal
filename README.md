@@ -78,3 +78,19 @@ inserts a harmless false claim into a *local* copy of the corpus; see `docs/stag
 ## License
 
 MIT for the code. Datasets and models keep their original licenses.
+
+## Second study: vector index architectures for the RAG retrieval tier (`vdb/`, `vdb_paper/`)
+
+A revised, fully measured version of our earlier paper *Empirical Evaluation of Vector Index
+Architectures for the Retrieval Tier of RAG Pipelines* (BEIR Quora, 522,931 questions; Flat,
+Flat-SQ8, HNSW, HNSW-SQ8, IVF-Flat served over HTTP under closed- and open-loop load, three
+repetitions). Paper: `vdb_paper/main.pdf`; response to reviewers: `vdb_paper/response_to_reviewers.pdf`.
+
+```bash
+python -m vdb.prep      # download BEIR Quora, encode corpus + queries (~25 min CPU)
+python -m vdb.build     # build 5 indexes; recall, nDCG, size, sweeps, scaling (~10 min)
+python -m vdb.bench     # load tests, 3 repetitions (~1.5 h); raw traces -> results_vdb/traces/
+python -m vdb.report    # statistics, figures, tables, numbers.tex (seconds)
+cd vdb_paper && tectonic main.tex
+```
+
