@@ -4,6 +4,13 @@ Code, logs and paper for **“Confidence-Gated Cascade Reranking for Latency-Bou
 Retrieval-Augmented Generation”** by Aibar Alauov and Balkybek Baurzhan (Narxoz University)
 (IEEE conference format, 4 pages).
 
+**Papers in this repository**
+
+| Paper | PDF | Code / logs |
+|---|---|---|
+| Confidence-Gated Cascade Reranking for Latency-Bounded RAG | [`paper/main.pdf`](paper/main.pdf) | `cgcr/`, `results/` |
+| Empirical Evaluation of Vector Index Architectures for the Retrieval Tier of RAG Pipelines (revised) | [`vdb_paper/main.pdf`](vdb_paper/main.pdf), [response to reviewers](vdb_paper/response_to_reviewers.pdf) | `vdb/`, `results_vdb/` |
+
 Setting: a CPU-served RAG retriever that uses **BM25 over an existing inverted index + a
 cross-encoder reranker** (no vector index). The reranker is >99 % of retrieval latency at depth 100,
 yet its benefit is very uneven: it *hurts* SciFact on average, helps FiQA a lot, and helps only a
